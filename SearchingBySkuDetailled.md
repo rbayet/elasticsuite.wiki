@@ -1,0 +1,267 @@
+# Searching By SKU (Detailled)
+
+The page [Searching by SKU](SearchingBySkuBasics) in the **User's Guide** section presents what you can expect when searching a product by its SKU with Elasticsuite, in terms of results and limitations.
+
+This page details the technical aspects behind the scenes in case you plan to tweak Elasticsuite behavior to better suit your SKU searching needs.
+
+**Warning** : this is not a recommended read if you are not yet a bit familiar with how ElasticSearch [analysis works](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis.html) and particularly how to build [custom analyzers](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-custom-analyzer.html) using [tokenizers](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-tokenizers.html) and [token filters](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-tokenfilters.html), and how [this is done in Elasticsuite]().
+
+The behaviors described in the [Searching by SKU](SearchingBySkuBasics) wiki page rely at 99% on the mapping of the following product index fields
+- `sku` (the ElasticSearch field corresponding to the `sku` attribute)
+- `search` (which collects text data of all indexed product attribute and is the default target search field when performing an exact search)
+- `spelling` (which collects text data of all indexed attribute with spellcheck enabled and is the default target search field when performing a fuzzy search)
+
+# Table of contents
+* [The `sku` field mapping](#the-sku-field-mapping)
+    * [The `standard` tokenizer](#the-standard-tokenizer)
+    * [The `reference_word_delimiter` token filter](#the-reference_word_delimiter-token-filter)
+    * [The `reference_shingle` token filter](#the-reference_shingle-token-filter)
+* [The `search` field mapping](#the-search-field-mapping)
+* [The `spelling` field mapping](#the-spelling-field-mapping)
+
+
+## The `sku` field mapping
+
+This is the current definition of the `sku` field in the `elasticsuite_indices.xml` file :
+```xml
+    <field name="sku" type="text">
+        <isSearchable>1</isSearchable>
+        <isUsedForSortBy>1</isUsedForSortBy>
+        <isUsedInSpellcheck>1</isUsedInSpellcheck>
+        <defaultSearchAnalyzer>reference</defaultSearchAnalyzer>
+    </field>
+```
+
+The resulting ElasticSearch mapping of the `sku` field is the following
+```json
+"sku": {
+    "copy_to": [
+        "search",
+        "spelling"
+    ],
+    "analyzer": "reference",
+    "type": "text",
+    "fields": {
+        "shingle": {
+            "analyzer": "shingle",
+            "type": "text"
+        },
+        "sortable": {
+            "fielddata": true,
+            "analyzer": "sortable",
+            "type": "text"
+        },
+        "whitespace": {
+            "analyzer": "whitespace",
+            "type": "text"
+        }
+    }
+},
+```
+
+The `copy_to` instruction insures that any data indexed into the `sku` field is also copied into general fields `search` and `spelling`.
+
+The base `sku` field analyzer named `reference` is declared in the XML configuration file `elasticsuite_analysis.xml`
+```xml
+    <analyzer name="reference" tokenizer="standard" language="default">
+        <filters>
+            <filter ref="ascii_folding" />
+            <filter ref="trim" />
+            <filter ref="reference_word_delimiter" />
+            <filter ref="lowercase" />
+            <filter ref="elision" />
+            <filter ref="reference_shingle" />
+        </filters>
+        <char_filters>
+            <char_filter ref="html_strip" />
+        </char_filters>
+    </analyzer>
+```
+
+The three important settings of this analyzer are its `standard` **tokenizer** and the two **tokens filter** `reference_word_delimiter` and `reference_shingle`.
+
+### The `standard` tokenizer
+
+The `standard` tokenizer splits a search query string or a string to index into a stream of *tokens* (ie distinct words) by detecting any non-alphanumerical character.
+
+So for instance, the sku **24-MB-03** is split into three tokens : **24**, **MB** and **03**, at respective position 0, 1 and 2 in the tokens stream.
+On the other hand, a sku **24MB03** would not be split and would constitute a single token.
+
+### The `reference_word_delimiter` token filter
+
+After the tokenizer, the different token filters are applied sequentially, amongst them the `reference_word_delimiter`.
+It is a [word_delimiter](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-word-delimiter-tokenfilter.html) type of token filter which is used either to split and/or regroup (*catenate*) existing tokens, according to its configuration.
+
+Our `reference_word_delimiter` has the following configuration
+```xml
+    <filter name="reference_word_delimiter" type="word_delimiter" language="default">
+        <generate_word_parts>true</generate_word_parts>
+        <catenate_words>false</catenate_words>
+        <catenate_numbers>false</catenate_numbers>
+        <catenate_all>false</catenate_all>
+        <split_on_case_change>true</split_on_case_change>
+        <split_on_numerics>true</split_on_numerics>
+        <preserve_original>false</preserve_original>
+    </filter>
+```
+which instructs :
+* to generate word parts (`generate_word_parts = true`) base on existing intra-word delimiters (all non alpha-numeric characters)
+    * so a single token **Star-Wars** would be split into two tokens **Star** + **Wars**
+    * note that this setting has **no effect** in the context of the `reference` analyzer because the **`standard` tokenizer has already done this job**
+* **not** to catenate words (`catenate_words = false`
+    * so contiguous tokens **Star** + **Wars** would **not** be catenated as a **StarWars** token
+* **not** to catenate numbers (`catenate_numbers = false`)
+    * so contiguous tokens **24** + **03** would **not** be catenated as **2403**
+* **not** to catenate all (`catenate_all = false`)
+    * so contiguous tokens **24** + **MB** + **03** would **not** be catenated as **24MB03**
+* to split tokens when the case changes (`split_on_case_change = true`)
+    * a single **StarWars** token would generate two tokens : **Star** + **Wars**
+    * note that this setting has **no effect** in the context of the `reference` analyzer because the previous `ascii_folding` token filter would have transformed **StarWars** into **starwars**
+* to split tokens on numerics inside a token (`split_on_numerics = true`)
+    * a single **MB03** token would generate two tokens, **MB** + **03**
+    * a single **24MB0** token would generate three tokens, **24** + **MB** + **0**
+* **not** to preserve the original token (`preserve_original = false`)
+    * so for instance, after having split a position 0 **StarWars** into **Star** + **Wars** at respective position 0 and 1, **StarWars** is **not kept** in the tokens stream
+
+As it stands, a sku of **24-MB-03** would not be impacted by this token filter because when it reaches it, it has already been separated into 3 separate tokens by the *tokenizer* and, as the `catenate_` parameters are set to `false`, those 3 tokens are **not** regrouped into a new additional single token.
+
+On the other hand, a sku of **24MB03**, left unchanged by the *tokenizer*, would be split into 3 separate tokens (**24**, **MB** and **03**) because `split_on_numerics` is set to `true`.
+
+### The `reference_shingle` token filter
+
+The `reference_shingle` filter applied after `reference_word_delimiter` builds [shingles](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-shingle-tokenfilter.html), that is *n-words tokens* out of a token stream.
+Basically, its role is to combine existing isolated tokens into new tokens.
+
+It has the following XML configuration
+```xml
+    <filter name="reference_shingle" type="shingle" language="default">
+        <min_shingle_size>2</min_shingle_size>
+        <max_shingle_size>10</max_shingle_size>
+        <output_unigrams>true</output_unigrams>
+        <token_separator></token_separator>
+    </filter>
+```
+which implies that :
+* a shingle/new token must be made out of at minimum 2 tokens (`min_shingle_size = 2`)
+* a shingle/new token cannot be made out of more than 10 tokens (`max_shingle_size = 10`)
+* * this means a shingle can be made out of between 2 to 10 tokens, with the filter generating **all** the possible combinations
+* the original "single word" tokens (unigrams) are to be kept in the tokens stream (`output_unigrams = true`)
+* when building a shingle, the existing tokens will be glued without a separator character (`token_separator = [empty]`)
+
+For instance, considering a token stream of **24** + **MB** + **03** after `reference_word_delimiter`, the shingles generated will be **24MB**, **MB03** and **24MB03**.
+As the original unigram tokens are to be kept, the complete output would be the following, with concurrent token positioning :
+* **24** + **MB** + **03**
+* **24** + **MB03**
+* **24MB** + **03**
+* **24MB03**
+
+The intent of this token filter is to enhance the accuracy of exact and partial sku matching.
+
+## The `search` field mapping
+
+Any data indexed into `sku` is copied to the `search` field which uses a slightly different custom analyzer, `standard`.
+
+```json
+"search": {
+    "analyzer": "standard",
+    "type": "text",
+    "fields": {
+        "shingle": {
+            "analyzer": "shingle",
+            "type": "text"
+        },
+        "whitespace": {
+            "analyzer": "whitespace",
+            "type": "text"
+        }
+    }
+}
+```
+
+```xml
+    <analyzer name="standard" tokenizer="standard" language="default">
+        <filters>
+            <filter ref="ascii_folding" />
+            <filter ref="trim" />
+            <filter ref="word_delimiter" />
+            <filter ref="lowercase" />
+            <filter ref="elision" />
+            <filter ref="standard" />
+        </filters>
+        <char_filters>
+            <char_filter ref="html_strip" />
+        </char_filters>
+    </analyzer>
+```
+
+The `standard` analyzer uses the same `standard` **tokenizer** as the `reference` analyzer, but with a different **word delimiter**, aptly named `word_delimiter`
+
+```xml
+    <filter name="word_delimiter" type="word_delimiter" language="default">
+        <generate_word_parts>true</generate_word_parts>
+        <catenate_words>true</catenate_words>
+        <catenate_numbers>true</catenate_numbers>
+        <catenate_all>true</catenate_all>
+        <split_on_case_change>true</split_on_case_change>
+        <split_on_numerics>true</split_on_numerics>
+        <preserve_original>true</preserve_original>
+    </filter>
+```
+
+## The `spelling` field mapping
+
+Any data indexed into `sku` is also copied to the `spelling` field which uses the same `standard` analyzer as `search`.
+
+```json
+"spelling": {
+    "analyzer": "standard",
+    "type": "text",
+    "fields": {
+        "phonetic": {
+            "analyzer": "phonetic",
+            "type": "text"
+        },
+        "shingle": {
+            "analyzer": "shingle",
+            "type": "text"
+        },
+        "whitespace": {
+            "analyzer": "whitespace",
+            "type": "text"
+        }
+    }
+},
+```
+
+```xml
+    <analyzer name="standard" tokenizer="standard" language="default">
+        <filters>
+            <filter ref="ascii_folding" />
+            <filter ref="trim" />
+            <filter ref="word_delimiter" />
+            <filter ref="lowercase" />
+            <filter ref="elision" />
+            <filter ref="standard" />
+        </filters>
+        <char_filters>
+            <char_filter ref="html_strip" />
+        </char_filters>
+    </analyzer>
+```
+
+The `standard` analyzer uses the same `standard` **tokenizer** as the `reference` analyzer, but with a different **word delimiter**, aptly named `word_delimiter`
+
+```xml
+    <filter name="word_delimiter" type="word_delimiter" language="default">
+        <generate_word_parts>true</generate_word_parts>
+        <catenate_words>true</catenate_words>
+        <catenate_numbers>true</catenate_numbers>
+        <catenate_all>true</catenate_all>
+        <split_on_case_change>true</split_on_case_change>
+        <split_on_numerics>true</split_on_numerics>
+        <preserve_original>true</preserve_original>
+    </filter>
+```
+
+
+

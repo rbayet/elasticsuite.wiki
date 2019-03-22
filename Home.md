@@ -15,6 +15,7 @@
       * [Configuration](AutocompleteConfiguration)
       * [Extension](AutocompleteExtension)
     * [One-Result Redirect](OneResultRedirect)
+    * [Searching by SKU](SearchingBySkuBasics)
   * [Merchandising](Merchandising)
     * [Virtual Categories](VirtualCategories)
     * [Customizing products sorting](ProductSorting)
@@ -52,6 +53,7 @@
     * [Querying the Engine](Querying#querying-the-engine)
     * [Going further / Practicals](Querying#going-further--practicals)
   * [Extending the module](Extending)
+  * [Searching by SKU (Details)](SearchingBySkuDetailled)
 
 ## Releases
   * [ElasticSuite 2.5.9](https://github.com/Smile-SA/elasticsuite/releases/tag/2.5.9)

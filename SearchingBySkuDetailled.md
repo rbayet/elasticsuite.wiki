@@ -108,12 +108,12 @@ which instructs :
 * to generate word parts (`generate_word_parts = true`) base on existing intra-word delimiters (all non alpha-numeric characters)
     * so a single token **Star-Wars** would be split into two tokens **Star** + **Wars**
     * note that this setting has **no effect** in the context of the `reference` analyzer because the **`standard` tokenizer has already done this job**
-* **not** to catenate words (`catenate_words = false`
-    * so contiguous tokens **Star** + **Wars** would **not** be catenated as a **StarWars** token
-* **not** to catenate numbers (`catenate_numbers = false`)
-    * so contiguous tokens **24** + **03** would **not** be catenated as **2403**
+* **not** to catenate words (`catenate_words = false`) inside tokens
+    * so a single token made of two words **Star Wars** (or **Star-wars**) would **not** be altered to hold **StarWars**
+* **not** to catenate numbers (`catenate_numbers = false`) inside tokens
+    * so a single token containing **24 03** (or **24-03**) would **not** be altered to hold **2403**
 * **not** to catenate all (`catenate_all = false`)
-    * so contiguous tokens **24** + **MB** + **03** would **not** be catenated as **24MB03**
+    * so a single token containing **24 MB 03** (or **24-MB-03**) would **not** be altered to hold **24MB03**
 * to split tokens when the case changes (`split_on_case_change = true`)
     * a single **StarWars** token would generate two tokens : **Star** + **Wars**
     * note that this setting has **no effect** in the context of the `reference` analyzer because the previous `ascii_folding` token filter would have transformed **StarWars** into **starwars**
@@ -123,7 +123,7 @@ which instructs :
 * **not** to preserve the original token (`preserve_original = false`)
     * so for instance, after having split a position 0 **StarWars** into **Star** + **Wars** at respective position 0 and 1, **StarWars** is **not kept** in the tokens stream
 
-As it stands, a sku of **24-MB-03** would not be impacted by this token filter because when it reaches it, it has already been separated into 3 separate tokens by the *tokenizer* and, as the `catenate_` parameters are set to `false`, those 3 tokens are **not** regrouped into a new additional single token.
+TO REWRITE: As it stands, a sku of **24-MB-03** would not be impacted by this token filter because when it reaches it, it has already been separated into 3 separate tokens by the *tokenizer* and, as the `catenate_` parameters are set to `false`, those 3 tokens are **not** regrouped into a new additional single token.
 
 On the other hand, a sku of **24MB03**, left unchanged by the *tokenizer*, would be split into 3 separate tokens (**24**, **MB** and **03**) because `split_on_numerics` is set to `true`.
 

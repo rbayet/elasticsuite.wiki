@@ -11,13 +11,21 @@ The behaviors described in the [Searching by SKU](SearchingBySkuBasics) wiki pag
 - `search` (which collects text data of all indexed product attribute and is the default target search field when performing an exact search)
 - `spelling` (which collects text data of all indexed attribute with spellcheck enabled and is the default target search field when performing a fuzzy search)
 
+It is not possible to cover all usages and situations in the context of a single chapter of documentation, so we would recommend reading this page with a browser tab opened on a [Cerebro instance](https://github.com/lmenezes/cerebro) connected to your ElasticSearch instance with your own data, to test the behavior of the different analyzers against your own SKU data and search queries in the **analysis** screen of Cerebo which provides the *analyze by field type* and *analyze by analyzer* utilities.
+
+You can also of course directly use the [analyze API of ElasticSearch](https://www.elastic.co/guide/en/elasticsearch/reference/current/indices-analyze.html).
+
 # Table of contents
 * [The `sku` field mapping](#the-sku-field-mapping)
     * [The `standard` tokenizer](#the-standard-tokenizer)
     * [The `reference_word_delimiter` token filter](#the-reference_word_delimiter-token-filter)
     * [The `reference_shingle` token filter](#the-reference_shingle-token-filter)
 * [The `search` field mapping](#the-search-field-mapping)
+    * [The `word_delimiter` token filter](#the-word-delimiter-token-filter)
+    * [The `standard` token filter](#the-standard-token-filter)
 * [The `spelling` field mapping](#the-spelling-field-mapping)
+    * [The `whitespace` analyzer](#the-whitespace-analyzer)
+* [Mappings conclusions](#mappings-conclusions)
 
 
 ## The `sku` field mapping
@@ -121,11 +129,13 @@ which instructs :
     * a single **MB03** token would generate two tokens, **MB** + **03**
     * a single **24MB0** token would generate three tokens, **24** + **MB** + **0**
 * **not** to preserve the original token (`preserve_original = false`)
-    * so for instance, after having split a position 0 **StarWars** into **Star** + **Wars** at respective position 0 and 1, **StarWars** is **not kept** in the tokens stream
+    * so for instance, after having split a position 0 token **StarWars** into **Star** + **Wars** at respective position 0 and 1, **StarWars** is **not kept** in the tokens stream
 
-TO REWRITE: As it stands, a sku of **24-MB-03** would not be impacted by this token filter because when it reaches it, it has already been separated into 3 separate tokens by the *tokenizer* and, as the `catenate_` parameters are set to `false`, those 3 tokens are **not** regrouped into a new additional single token.
+As it stands, a sku of **24-MB-03** would not be impacted by this token filter because when it reaches it, it has already been separated into 3 separate tokens by the *tokenizer* and, as the `catenate_` parameters are set to `false`, those 3 tokens are **not** regrouped into a new additional single token.
 
-On the other hand, a sku of **24MB03**, left unchanged by the *tokenizer*, would be split into 3 separate tokens (**24**, **MB** and **03**) because `split_on_numerics` is set to `true`.
+On the other hand
+* a sku of **24MB03**, left unchanged by the *tokenizer*, would be split into 3 separate tokens (**24**, **MB** and **03**) because `split_on_numerics` is set to `true`
+* a sku of **24-MB03**, already split in 2 separate tokens by the *tokenizer* - **24** and **MB03**, would then again be split into 3 separate tokens (**24**, **MB** and **03**) because of `split_on_numerics`
 
 ### The `reference_shingle` token filter
 
@@ -194,8 +204,12 @@ Any data indexed into `sku` is copied to the `search` field which uses a slightl
     </analyzer>
 ```
 
-The `standard` analyzer uses the same `standard` **tokenizer** as the `reference` analyzer, but with a different **word delimiter**, aptly named `word_delimiter`
+The `standard` analyzer uses the same `standard` **tokenizer** as the `reference` analyzer, but with a different **word delimiter**, aptly named `word_delimiter`.
+It also uses a token filter named `standard` which will be either a *noop* token filter or more probably a language **stemmer** according to your store configuration.
 
+### The `word_delimiter` token filter
+
+Its definition implies a broad spectrum generation of changes, to generate as much tokens as possible (without relying on a later stage shingle token filter).
 ```xml
     <filter name="word_delimiter" type="word_delimiter" language="default">
         <generate_word_parts>true</generate_word_parts>
@@ -207,6 +221,38 @@ The `standard` analyzer uses the same `standard` **tokenizer** as the `reference
         <preserve_original>true</preserve_original>
     </filter>
 ```
+
+Given a **24-MB03** sku, its output will be
+* **24** + **MB03** (due to `preserve_original = true`)
+* **24** + **MB** + **03**
+* **24** + **MB03**
+* **24MB03**
+
+
+### The `standard` token filter
+
+The typology of the `standard` token filter changes according to the language associated with the store (via the store **locale**) of the data being indexed.
+
+By default, it is a ["pass through" token filter](#https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-standard-tokenfilter.html) which does nothing.
+
+```xml
+    <filter name="standard" type="standard" language="default" />
+```
+
+For any language supported by ElasticSearch, it is a [stemmer token filter](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-stemmer-tokenfilter.html) configured for that language.
+
+For instance, for English and French, the definition are the following
+```xml
+    <filter name="standard" type="stemmer" language="en">
+        <language>english</language>
+    </filter>
+    ...
+    <filter name="standard" type="stemmer" language="fr">
+        <language>french</language>
+    </filter>
+```
+
+On a typical supported SKU format, those stemmers do not have any impact.
 
 ## The `spelling` field mapping
 
@@ -233,15 +279,21 @@ Any data indexed into `sku` is also copied to the `spelling` field which uses th
 },
 ```
 
+So any data indexed into the `spelling` base field will be the same as the one indexed into the `search` base field.
+Both `search` and `spelling` have a subfield named `whitespace` with a dedicated analyzer of the same name, `whitespace`.
+
+### The `whitespace` analyzer
+
+The `whitespace` analyzer is very similar to the `standard` analyzer, the only difference being that it does not contain a stemmer component.
+
 ```xml
-    <analyzer name="standard" tokenizer="standard" language="default">
+    <analyzer name="whitespace" tokenizer="standard" language="default">
         <filters>
             <filter ref="ascii_folding" />
             <filter ref="trim" />
             <filter ref="word_delimiter" />
             <filter ref="lowercase" />
             <filter ref="elision" />
-            <filter ref="standard" />
         </filters>
         <char_filters>
             <char_filter ref="html_strip" />
@@ -249,19 +301,14 @@ Any data indexed into `sku` is also copied to the `spelling` field which uses th
     </analyzer>
 ```
 
-The `standard` analyzer uses the same `standard` **tokenizer** as the `reference` analyzer, but with a different **word delimiter**, aptly named `word_delimiter`
+Given a **24-MB03** sku, its output will be the same as `standard` :
+* **24** + **MB03** (due to `preserve_original = true` of `word_delimiter`)
+* **24** + **MB** + **03**
+* **24** + **MB03**
+* **24MB03**
 
-```xml
-    <filter name="word_delimiter" type="word_delimiter" language="default">
-        <generate_word_parts>true</generate_word_parts>
-        <catenate_words>true</catenate_words>
-        <catenate_numbers>true</catenate_numbers>
-        <catenate_all>true</catenate_all>
-        <split_on_case_change>true</split_on_case_change>
-        <split_on_numerics>true</split_on_numerics>
-        <preserve_original>true</preserve_original>
-    </filter>
-```
+## Mappings conclusions
 
+At indexing time, given an expected SKU typology, there are only minor differences between the data indexed by `sku`, `search` and `spelling` on one hand, and `sku.whitespace`, `search.whitespace` and `spelling.whitespace` on the other hand.
 
 

@@ -15,18 +15,27 @@ It is not possible to cover all usages and situations in the context of a single
 
 You can also of course directly use the [analyze API of ElasticSearch](https://www.elastic.co/guide/en/elasticsearch/reference/current/indices-analyze.html).
 
-# Table of contents
-* [The `sku` field mapping](#the-sku-field-mapping)
-    * [The `standard` tokenizer](#the-standard-tokenizer)
-    * [The `reference_word_delimiter` token filter](#the-reference_word_delimiter-token-filter)
-    * [The `reference_shingle` token filter](#the-reference_shingle-token-filter)
-* [The `search` field mapping](#the-search-field-mapping)
-    * [The `word_delimiter` token filter](#the-word-delimiter-token-filter)
-    * [The `standard` token filter](#the-standard-token-filter)
-* [The `spelling` field mapping](#the-spelling-field-mapping)
-    * [The `whitespace` analyzer](#the-whitespace-analyzer)
-* [Mappings conclusions](#mappings-conclusions)
+## Table of contents
 
+* [Mappings](#mappings)
+    * [The `sku` field mapping](#the-sku-field-mapping)
+        * [The `standard` tokenizer](#the-standard-tokenizer)
+        * [The `reference_word_delimiter` token filter](#the-reference_word_delimiter-token-filter)
+        * [The `reference_shingle` token filter](#the-reference_shingle-token-filter)
+    * [The `search` field mapping](#the-search-field-mapping)
+        * [The `word_delimiter` token filter](#the-word-delimiter-token-filter)
+        * [The `standard` token filter](#the-standard-token-filter)
+    * [The `spelling` field mapping](#the-spelling-field-mapping)
+        * [The `whitespace` analyzer](#the-whitespace-analyzer)
+    * [Conclusion](#mappings-conclusion)
+* [Querying](#querying)
+    * [TermVectors pre-analysis](#termvectors-pre-analysis)
+    * [Exact match](#exact-match)
+    * [Fuzzy match](#fuzzy-match)
+    * [Conclusion](#conclusion)
+
+
+# Mappings
 
 ## The `sku` field mapping
 
@@ -307,8 +316,61 @@ Given a **24-MB03** sku, its output will be the same as `standard` :
 * **24** + **MB03**
 * **24MB03**
 
-## Mappings conclusions
+## Conclusion
 
 At indexing time, given an expected SKU typology, there are only minor differences between the data indexed by `sku`, `search` and `spelling` on one hand, and `sku.whitespace`, `search.whitespace` and `spelling.whitespace` on the other hand.
 
+# Querying
 
+When a search is made, before any actual search request sent to ElasticSearch, a pre-analysis request is made using the [termVectors API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-termvectors.html) of ElasticSearch.
+
+## TermVectors pre-analysis
+
+The target of the *termVectors* request is made against the `spelling` and `spelling.whitespace` fields.
+The request is initiated by `\Smile\ElasticsuiteCore\Search\Adapter\Elasticsuite\Spellchecker::getSpellingType`.
+
+For instance, the termVectors request for a search query of "**24-MB03**" on the default store of a Luma install would be
+```
+curl -XPOST http://127.0.0.1:9200/magento2_default_catalog_product/product/_termvectors -d'{
+  "term_statistics": true,
+  "fields": [
+    "spelling",
+    "spelling.whitespace"
+  ],
+  "doc": {
+    "spelling": "24-MB03"
+  }
+}
+'
+```
+
+The term statistics obtained are used to determine how many of those terms are either
+- exactly present in the index (ie present in `spelling.whitespace` which uses the `whitespace` analyzer)
+- or present in the index (ie present in `spelling` which uses the `standard` analyzer)
+- or present in the index but to be considered as stop words due to their (relative) high frequency in the index
+- or absent
+
+This will determine the type of the actual search request to ensure the best relevancy
+- SPELLING_TYPE_EXACT
+- SPELLING_TYPE_MOST_EXACT
+- SPELLING_TYPE_MOST_FUZZY
+- SPELLING_TYPE_FUZZY
+- SPELLING_TYPE_PURE_STOPWORDS
+
+For instance, when searching "**24-MB03**" on Luma, the 3 generated terms/tokens **24**, **mb** and **03** are considered as **exactly present**, which is the expected behavior.
+
+```
+array (
+  'stop' => 0,
+  'exact' => 3,
+  'standard' => 0,
+  'missing' => 0,
+  'total' => 3,
+)
+```
+
+## Exact match
+
+## Fuzzy match
+
+## Conclusion

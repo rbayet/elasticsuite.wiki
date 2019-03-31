@@ -6,12 +6,12 @@ This page details the technical aspects behind the scenes in case you plan to tw
 
 **Warning** : this is not a recommended read if you are not yet a bit familiar with how ElasticSearch [analysis works](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis.html) and particularly how to build [custom analyzers](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-custom-analyzer.html) using [tokenizers](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-tokenizers.html) and [token filters](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-tokenfilters.html), and how [this is done in Elasticsuite]().
 
-The behaviors described in the [Searching by SKU](SearchingBySkuBasics) wiki page rely at 99% on the mapping of the following product index fields
+The behaviors described in the [Searching by SKU](SearchingBySkuBasics) wiki page rely mostly on the mapping of the following product index fields
 - `sku` (the ElasticSearch field corresponding to the `sku` attribute)
 - `search` (which collects text data of all indexed product attribute and is the default target search field when performing an exact search)
 - `spelling` (which collects text data of all indexed attribute with spellcheck enabled and is the default target search field when performing a fuzzy search)
 
-It is not possible to cover all usages and situations in the context of a single chapter of documentation, so we would recommend reading this page with a browser tab opened on a [Cerebro instance](https://github.com/lmenezes/cerebro) connected to your ElasticSearch instance with your own data, to test the behavior of the different analyzers against your own SKU data and search queries in the **analysis** screen of Cerebo which provides the *analyze by field type* and *analyze by analyzer* utilities.
+It is not possible to cover all usages and situations in the context of a single chapter of documentation, so we would recommend reading this page with a browser tab opened on a [Cerebro instance](https://github.com/lmenezes/cerebro) connected to your ElasticSearch instance, to test the behavior of the different analyzers against your own SKU and catalog data and search queries in the **analysis** screen of Cerebo which provides the *analyze by field type* and *analyze by analyzer* utilities.
 
 You can also of course directly use the [analyze API of ElasticSearch](https://www.elastic.co/guide/en/elasticsearch/reference/current/indices-analyze.html).
 
@@ -320,6 +320,8 @@ Given a **24-MB03** sku, its output will be the same as `standard` :
 
 At indexing time, given an expected SKU typology, there are only minor differences between the data indexed by `sku`, `search` and `spelling` on one hand, and `sku.whitespace`, `search.whitespace` and `spelling.whitespace` on the other hand.
 
+The main issue is that `search` and `spelling`, being default search fields, do not contain only the SKU a given indexed product, but also the rest of its text-based indexed attributes, which affects querying time behavior.
+
 # Querying
 
 When a search is made, before any actual search request sent to ElasticSearch, a pre-analysis request is made using the [termVectors API](https://www.elastic.co/guide/en/elasticsearch/reference/current/docs-termvectors.html) of ElasticSearch.
@@ -350,27 +352,79 @@ The term statistics obtained are used to determine how many of those terms are e
 - or present in the index but to be considered as stop words due to their (relative) high frequency in the index
 - or absent
 
-This will determine the type of the actual search request to ensure the best relevancy
-- SPELLING_TYPE_EXACT
-- SPELLING_TYPE_MOST_EXACT
-- SPELLING_TYPE_MOST_FUZZY
-- SPELLING_TYPE_FUZZY
-- SPELLING_TYPE_PURE_STOPWORDS
+This directly determines the "*spelling type*" of the user search query which impacts the structure of the actual ElasticSearch search query [^1] to build to ensure the best relevancy
+- SPELLING_TYPE_EXACT or SPELLING_TYPE_MOST_EXACT will lead to what can be described as an "exact match" query
+- SPELLING_TYPE_PURE_STOPWORDS to an "stop words" query
+- SPELLING_TYPE_MOST_FUZZY and SPELLING_TYPE_FUZZY to a "spellchecked" query
 
-For instance, when searching "**24-MB03**" on Luma, the 3 generated terms/tokens **24**, **mb** and **03** are considered as **exactly present**, which is the expected behavior.
+[^1]: See `\Smile\ElasticsuiteCore\Search\Request\Query\Fulltext\QueryBuilder::create()`.
 
+For instance on Luma, when searching "**24-MB03**", the 3 generated terms/tokens **24**, **mb** and **03** are considered as **exactly present**, which is the expected behavior.
+However, when searching for "**24-MB0**", the 3 generated terms/tokens **24**, **mb** and **0** are also considered as **exactly present** which is counter-intuitive as there are no products with a SKU capable of generating those exact tokens.
+The token **0** actually exists in `spelling` and `spelling.whitespace` due to other indexed attributes.
+
+## Exact match query
+
+An exact match query as a multi_match query on weighted search fields for scoring with an additional multi_match query filter to enforce the exact matches.
+The multi_match query has a hardcoded minimum_should_match of 1 while the multi_match query filter uses the configuration defined minimum_should_match.
+Note that the cutoff_frequency and tie_breaker parameters value are also configuration defined.
+
+```json
+          "must": {
+            "bool": {
+              "filter": {
+                "multi_match": {
+                  "query": "24-MB03",
+                  "fields": [
+                    "search^1",
+                    "sku^1"
+                  ],
+                  "minimum_should_match": "100%",
+                  "tie_breaker": 1,
+                  "boost": 1,
+                  "type": "best_fields",
+                  "cutoff_frequency": 0.15
+                }
+              },
+              "must": {
+                "multi_match": {
+                  "query": "24-MB03",
+                  "fields": [
+                    "search^1",
+                    "name^5",
+                    "sku^6",
+                    "search.whitespace^10",
+                    "name.whitespace^50",
+                    "sku.whitespace^60",
+                    "name.sortable^100",
+                    "sku.sortable^120"
+                  ],
+                  "minimum_should_match": 1,
+                  "tie_breaker": 1,
+                  "boost": 1,
+                  "type": "best_fields",
+                  "cutoff_frequency": 0.15
+                }
+              },
+              "boost": 1
+            }
+          }
 ```
-array (
-  'stop' => 0,
-  'exact' => 3,
-  'standard' => 0,
-  'missing' => 0,
-  'total' => 3,
-)
-```
 
-## Exact match
+## Stop words query
 
-## Fuzzy match
+
+## Spellchecked query
+
+According to the [relevance configuration](FulltextSearchEngineBasicConfiguration#fulltext-search-relevance-configuration), a spellchecked query may use both [fuzziness](FulltextSearchEngineBasicConfiguration#fuzziness-configuration) and [phonetic](FulltextSearchEngineBasicConfiguration#phonetic-search-configuration) matching.
+
+When searching for a string that is an incomplete prefix of a SKU, neither the fuzziness nor the phonetic matching can really be of any help :
+- the fuzziness helps match terms of the same length as the one provided that are withing an *edit distance* (character change or swap)
+- phonetic matching helps match terms that sound the same as the one provided, but written differently
+
+To help match part of a word the usual tools are the ElasticSearch provided [edge n-gram tokenizer](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenizer.html) and [token filter](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenfilter.html).
+In ElasticSuite, those are **not used** in the context of the fulltext search, but only in the autocomplete search context.
 
 ## Conclusion
+
+TODO The intuition that when searching for a part ...

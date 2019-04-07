@@ -11,9 +11,18 @@ The behaviors described in the [Searching by SKU](SearchingBySkuBasics) wiki pag
 - `search` (which collects text data of all indexed product attribute and is the default target search field when performing an exact search)
 - `spelling` (which collects text data of all indexed attribute with spellcheck enabled and is the default target search field when performing a fuzzy search)
 
-It is not possible to cover all usages and situations in the context of a single chapter of documentation, so we would recommend reading this page with a browser tab opened on a [Cerebro instance](https://github.com/lmenezes/cerebro) connected to your ElasticSearch instance. This will allow you to test the behavior of the different analyzers against your own SKU and catalog data and search queries in the **analysis screen** of Cerebo which provides the *analyze by field type* and *analyze by analyzer* utilities.
+It is not possible to cover all usages and situations in the context of a single chapter of documentation, so we would recommend reading this page with a browser tab opened on a [Cerebro instance](https://github.com/lmenezes/cerebro) connected to your ElasticSearch instance.
+
+This will allow you to test the behavior of the different analyzers against your own SKU and catalog data and search queries in the **analysis screen** of Cerebo which provides the *analyze by field type* and *analyze by analyzer* utilities.
 
 You can also of course directly use the [analyze API of ElasticSearch](https://www.elastic.co/guide/en/elasticsearch/reference/current/indices-analyze.html).
+
+## Important note
+
+If you are already familiar both with custom analyzers, tokenizers and token filters on one hand and partial text matching in ElasticSearch you might expect reading in this page about the [edge n-gram tokenizer](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenizer.html) and [token filter](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenfilter.html). **This will not be the case.**
+
+These mechanisms were used in our [Magento 1 smile/elasticsearch module](https://github.com/Smile-SA/smile-magento-elasticsearch) in the context of the **autocomplete search**.
+In ElasticSuite, those are **not used** anymore, both for performance and index size reasons and also for consistency between autocomplete and fulltext search results.
 
 ## Table of contents
 
@@ -27,7 +36,7 @@ You can also of course directly use the [analyze API of ElasticSearch](https://w
         * [The `standard` token filter](#the-standard-token-filter)
     * [The `spelling` field mapping](#the-spelling-field-mapping)
         * [The `whitespace` analyzer](#the-whitespace-analyzer)
-        * [The `shingle` analyzer](#the-single-analyzer)
+        * [The `shingle` analyzer](#the-shingle-analyzer)
             * [The `whitespace` tokenizer](#the-whitespace-tokenizer)
             * [The `shingle` token filter](#the-shingle-token-filter)
     * [Conclusion](#conclusion)
@@ -36,12 +45,13 @@ You can also of course directly use the [analyze API of ElasticSearch](https://w
     * [Exact match query](#exact-match-query)
     * [Stop words query ](#stop-words-query)
     * [Spellchecked query](#spellchecked-query)
-* [Conclusion](#conclusion-1)
+* [Improving partial SKU search on your site](#improving-partial-SKU-search-on-your-site)
     * [Tweaking the `minimum_should_match`](#tweaking-the-minimum_should_match)
     * [Altering the word delimiters configuration](#altering-the-word-delimiters-configuration)
-    * [Relying on the autocomplete search behavior](#relying-on-the-autocomplete-search-behavior)
-        * [SKU search recall](#sku-search-recall)
-        * [Introduce edge n-gram tokens in fulltext search](#introduce-edge-n-gram-tokens-in-fulltext-search)
+    * [Related terms and enhanced autocomplete search behavior](#related-terms-and-enhanced-autocomplete-search-behavior)
+        * [Autocomplete and related search terms](#autocomplete-and-related-search-terms)
+        * [Fulltext search and related search terms](#fulltext-search-and-related-search-terms)
+        * [Pre-establishing your SKUs/SKU prefixes as related terms](#pre-establishing-your-skussku-prefixes-as-related-terms)
 
 # Mappings
 
@@ -666,7 +676,7 @@ In that context, considering only the tokens **24** + **MB**, the `minimum_shoul
 
 This is highly **theoretical** since the *termVectors* pre-analysis phase would need to classify the spelling type of **24-MB0** as SPELLING_TYPE_FUZZY.
 
-# Conclusion
+# Improving partial SKU search on your site
 
 ## Tweaking the `minimum_should_match`
 
@@ -688,13 +698,6 @@ Then again, such a solution might have in impact in the classic fulltext search,
 It might also rely too much on the "*metaphone quirks*" described above.
 
 ## Related terms and enhanced autocomplete search behavior
-
-### Important note
-
-To help match part of a word the usual tools are the ElasticSearch provided [edge n-gram tokenizer](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenizer.html) and [token filter](https://www.elastic.co/guide/en/elasticsearch/reference/current/analysis-edgengram-tokenfilter.html).
-
-These mechanisms were used in our [Magento 1 smile/elasticsearch module](https://github.com/Smile-SA/smile-magento-elasticsearch) in autocomplete search.
-In ElasticSuite, those are **not used** anymore, both for performance reasons and for consistency between autocomplete and fulltext search results.
 
 ### Autocomplete and related search terms
 
